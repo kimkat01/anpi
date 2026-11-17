@@ -26,7 +26,12 @@ body{font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Yu Gothic",YuGothi
 .hd{background:var(--red);color:#fff;padding:18px;display:flex;align-items:center;justify-content:space-between;gap:12px;}
 .hd .k{font-size:12px;font-weight:800;letter-spacing:.06em;opacity:.9;}
 .hd .t{font-size:19px;font-weight:800;margin-top:2px;}
-.hd .fac{font-size:12px;font-weight:800;background:rgba(255,255,255,.22);padding:6px 12px;border-radius:999px;cursor:pointer;white-space:nowrap;}
+.hd .fac{font-size:12px;font-weight:800;background:rgba(255,255,255,.22);padding:6px 12px;border-radius:999px;white-space:nowrap;max-width:55vw;overflow:hidden;text-overflow:ellipsis;}
+.hd .fac.pick{cursor:pointer;}
+/* 2026-11-17：園を選ぶ欄（園が自動で決まらないとき＝本部から開いたときだけ出す） */
+.pick-card select{font-weight:700;}
+.err-card{border:2px solid var(--red);}
+.err-card .msg{color:var(--red-ink);font-weight:700;font-size:14px;}
 
 .body{padding:16px;}
 .card{background:var(--card);border-radius:16px;box-shadow:var(--shadow);padding:16px;margin-bottom:16px;}
@@ -90,10 +95,17 @@ th{font-size:11px;color:var(--ink-soft);font-weight:700;}
       <div class="k round">災害報告｜管理</div>
       <div class="t round">園長用ページ</div>
     </div>
-    <div class="fac" id="facBtn" onclick="chooseFacility()">園を選択 ▾</div>
+    <div class="fac" id="facBtn">読み込み中…</div>
   </div>
 
   <div class="body">
+    <!-- 園が自動で決まらなかったときだけ出す（本部から開いたとき・名簿に園が無いとき） -->
+    <div class="card hide" id="errCard"><div class="msg" id="errMsg"></div></div>
+    <div class="card pick-card hide" id="pickCard">
+      <h2><span class="dot"></span>園を選んでください</h2>
+      <select id="facSel" onchange="if(this.value) setFacility(this.value)"><option value="">― 園を選ぶ ―</option></select>
+    </div>
+
     <!-- 現在の状況 -->
     <div class="card">
       <div class="status-line">
@@ -142,6 +154,8 @@ th{font-size:11px;color:var(--ink-soft);font-weight:700;}
   </div>
 </div>
 
+<!-- 園マスタ（園キー→園名）。全ツール共通 -->
+<script src="https://kimkat01.github.io/staff-dashboard/gardens.js"></script>
 <script>
 /* ===== 設定：GASウェブアプリの /exec URL を貼る ===== */
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbyr8b-l2TlgUMWOopYqfYmIp5pgs1ftTLpsXWYVLl_-VFJiMr_haxk0L3LcraWalHOvGg/exec';
@@ -177,29 +191,84 @@ function toast(m){ const d=document.createElement('div'); d.className='toast'; d
   initFacilities();
 })();
 
-/* ---- 園選択 ---- */
-async function initFacilities(){
-  if(GAS_URL.indexOf('ここに')===0){ toast('GAS_URL が未設定です'); return; }
+/* ---- 園選択 ----
+   2026-11-17：緊急時に「園を選んでください」と聞かないよう、園は自動で決める。
+   ・しおどめポータルサイトから開くと、URLに ?garden=園キー が付いてくる → 園マスタ(gardens.js)で園名にし、名簿(roster)の園と照合
+   ・名簿を読み込む前でも、園名が分かっていればすぐに状況の取得を始める（待ち時間を減らす）
+   ・?garden が無いとき（本部から開いたとき）だけ、画面の選択欄で園を選ぶ（前回選んだ園は覚えておく）
+*/
+function normName(t){ return String(t||'').replace(/[\s　]/g,'').normalize('NFKC').toLowerCase(); }
+function gardenFromThisUrl(){
   try{
-    const r = await jsonp({action:'facilities'});
-    facilities = (r.ok && r.facilities) ? r.facilities : [];
-    const saved = sessionStorage.getItem('anpiFacility');
-    if(saved && facilities.indexOf(saved)>=0){ setFacility(saved); }
-    else if(facilities.length===1){ setFacility(facilities[0]); }
-    else { chooseFacility(); }
-  }catch(e){ toast('名簿を取得できませんでした'); }
+    const v = new URLSearchParams(location.search).get('garden');
+    if(!v) return null;
+    if(typeof findGarden === 'function'){ const g = findGarden(v); if(g) return g; }
+    return { key:v, name:v };   // 園マスタが読めないときは値をそのまま園名として扱う
+  }catch(e){ return null; }
+}
+/* 名簿の園名リストから、園マスタの園に当たるものを探す（表記ゆれ・「しおどめ保育園」の有無に対応） */
+function matchFacility(list, g){
+  if(!g) return '';
+  const n = normName(g.name), k = normName(g.key);
+  let hit = list.find(function(f){ const x=normName(f); return x===n || x===k; });
+  if(hit) return hit;
+  hit = list.find(function(f){ const x=normName(f); return x && (x.indexOf(n)>=0 || n.indexOf(x)>=0); });
+  if(hit) return hit;
+  const short = n.replace(/^(認定こども園|しおどめ保育園)/,'').replace(/保育園$/,'');
+  if(short.length>=2){
+    const c = list.filter(function(f){ return normName(f).indexOf(short)>=0; });
+    if(c.length===1) return c[0];
+  }
+  return '';
+}
+var URL_GARDEN;   // initFacilities の最初で決める（ここで null を入れると、先に決めた値を消してしまうので入れない）
+
+async function initFacilities(){
+  URL_GARDEN = gardenFromThisUrl();
+  if(GAS_URL.indexOf('ここに')===0){ showError('設定エラー：GAS_URL が未設定です。本部に連絡してください。'); return; }
+  // 園が分かっているときは、名簿の読み込みを待たずに園名で状況を取りにいく
+  if(URL_GARDEN){ setFacility(URL_GARDEN.name, true); }
+  let r;
+  try{ r = await jsonp({action:'facilities'}); }
+  catch(e){ if(!URL_GARDEN) showError('名簿を取得できませんでした。通信状況を確認して、ページを再読み込みしてください。'); return; }
+  facilities = (r && r.ok && r.facilities) ? r.facilities : [];
+
+  if(URL_GARDEN){
+    const hit = matchFacility(facilities, URL_GARDEN);
+    if(hit){ if(hit!==FACILITY) setFacility(hit, true); return; }
+    // 名簿にこの園が無い → 配信できないので、はっきり知らせる（選択欄も出しておく）
+    showError('名簿（roster）に「' + URL_GARDEN.name + '」が登録されていません。このままでは配信できません。至急、本部に連絡してください。');
+    showPicker();
+    return;
+  }
+  // 本部など、園の指定なしで開いたとき
+  let saved=''; try{ saved = localStorage.getItem('anpiFacility') || ''; }catch(e){}
+  if(saved && facilities.indexOf(saved)>=0){ setFacility(saved); showPicker(saved); }
+  else if(facilities.length===1){ setFacility(facilities[0]); }
+  else { showPicker(); }
+}
+function showError(m){
+  document.getElementById('errMsg').textContent = m;
+  document.getElementById('errCard').classList.remove('hide');
+}
+function showPicker(sel){
+  const s = document.getElementById('facSel');
+  s.innerHTML = '<option value="">― 園を選ぶ ―</option>' + facilities.map(function(f){
+    return '<option'+(f===sel?' selected':'')+'>'+escapeHtml(f)+'</option>'; }).join('');
+  document.getElementById('pickCard').classList.remove('hide');
+  const b = document.getElementById('facBtn');
+  if(!FACILITY) b.textContent = '園が未選択';
+  b.classList.add('pick');
+  b.onclick = function(){ document.getElementById('pickCard').scrollIntoView({behavior:'smooth'}); s.focus(); };
 }
 function chooseFacility(){
-  if(!facilities.length){ toast('名簿(roster)に園が登録されていません'); return; }
-  const msg = '園を選んでください：\n' + facilities.map(function(f,i){return (i+1)+') '+f;}).join('\n');
-  const a = prompt(msg + '\n\n番号を入力');
-  const idx = parseInt(a,10)-1;
-  if(idx>=0 && idx<facilities.length){ setFacility(facilities[idx]); }
+  if(facilities.length) showPicker(FACILITY);
+  else toast('名簿(roster)に園が登録されていません');
 }
-function setFacility(f){
+function setFacility(f, fromUrl){
   FACILITY = f;
-  sessionStorage.setItem('anpiFacility', f);
-  document.getElementById('facBtn').textContent = f + ' ▾';
+  if(!fromUrl){ try{ localStorage.setItem('anpiFacility', f); }catch(e){} }
+  document.getElementById('facBtn').textContent = f;
   refresh();
 }
 
