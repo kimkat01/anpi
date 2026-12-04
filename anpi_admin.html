@@ -125,10 +125,10 @@ th{font-size:11px;color:var(--ink-soft);font-weight:700;}
       </div>
       <label>タイトル</label>
       <input type="text" id="title" placeholder="例）地震発生に伴う安否確認">
-      <label>本文（メールに入ります）</label>
+      <label>本文</label>
       <textarea id="message">ただいま安否確認を実施します。下のリンクからご自身の状況を回答してください。</textarea>
       <button class="btn" id="sendBtn" onclick="send()">この内容で配信する</button>
-      <div class="muted" id="sendNote" style="padding-top:12px">名簿(roster)のメールアドレス宛に送信します。</div>
+      <div class="muted" id="sendNote" style="padding-top:12px">配信すると、職員のANSHIN KUNに「実施中」が表示され、通知をオンにしている職員のスマホに通知が届きます。</div>
     </div>
 
     <!-- 集計 -->
@@ -161,7 +161,7 @@ th{font-size:11px;color:var(--ink-soft);font-weight:700;}
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbyr8b-l2TlgUMWOopYqfYmIp5pgs1ftTLpsXWYVLl_-VFJiMr_haxk0L3LcraWalHOvGg/exec';
 /* ================================================= */
 
-let PW = 'shiodome8000';   /* ← GASのADMIN_PWと同じ値。変更している場合はここだけ書き換える */
+let PW = 'shiodome2525';   /* ← GASのADMIN_PWと同じ値（2026-12-04 GASに合わせて修正）。変更している場合はここだけ書き換える */
 let FACILITY = '';
 let TYPE = '訓練';
 let CUR_EVENT = null;   // active event id
@@ -283,7 +283,7 @@ function pickType(btn){
 /* ---- 配信 ---- */
 async function send(){
   if(!FACILITY){ chooseFacility(); return; }
-  const label = (TYPE==='実災害') ? '【実災害】として全員にメール配信します。よろしいですか？' : '【訓練】として配信します。よろしいですか？';
+  const label = (TYPE==='実災害') ? '【実災害】として職員全員に配信します。よろしいですか？' : '【訓練】として配信します。よろしいですか？';
   if(!confirm(label)) return;
   const btn = document.getElementById('sendBtn');
   btn.disabled=true; btn.textContent='配信中…';
@@ -296,7 +296,7 @@ async function send(){
     });
     if(!r.ok){ toast(r.error||'配信に失敗しました'); btn.disabled=false; btn.textContent='この内容で配信する'; return; }
     CUR_EVENT = r.eventId; CUR_LINK = r.link;
-    toast(r.sent + '名に送信しました' + (r.failed && r.failed.length ? '（失敗'+r.failed.length+'名）' : ''));
+    toast('配信しました' + (r.sent ? '（メール ' + r.sent + '名）' : '') + (r.failed && r.failed.length ? '（メール失敗'+r.failed.length+'名）' : ''));
     btn.disabled=false; btn.textContent='この内容で配信する';
     refresh();
   }catch(e){
